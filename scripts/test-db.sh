@@ -35,6 +35,9 @@ if grep -q "FAIL" /tmp/workflow_out.txt; then echo "WORKFLOW TESTS FAILED"; exit
 echo "==> RLS tests"
 $PSQL -q -d "$DB" -f "$ROOT/supabase/tests/02_rls.sql" 2>&1 | grep -E "PASS|FAIL|visible" || true
 
+echo "==> Roles, columns and inline-edit tests"
+$PSQL -q -d "$DB" -f "$ROOT/supabase/tests/04_roles_and_inline_edit.sql" 2>&1 | grep -E "PASS|FAIL|visible" || true
+
 echo "==> Scale tests (10,000 devices)"
 $PSQL -q -d "$DB" -f "$ROOT/supabase/tests/03_scale.sql" > /tmp/scale_out.txt 2>&1
 grep -E "Execution Time|receipted|total devices" /tmp/scale_out.txt | head -20

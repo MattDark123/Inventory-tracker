@@ -39,14 +39,19 @@ export function DeviceFormFields({
   values,
   onChange,
   idPrefix = "device",
+  roles,
 }: {
   values: DeviceFormValues;
   onChange: (next: DeviceFormValues) => void;
   idPrefix?: string;
+  /** Admin-managed roles. Falls back to the built-in presets if none exist. */
+  roles?: string[];
 }) {
+  const roleOptions = roles && roles.length ? roles : [...ROLE_PRESETS];
+
   // "Other" keeps the free-text box open even when the typed value is blank.
   const [roleIsCustom, setRoleIsCustom] = useState(
-    () => Boolean(values.role) && !ROLE_PRESETS.includes(values.role as never),
+    () => Boolean(values.role) && !roleOptions.includes(values.role),
   );
 
   function set<K extends keyof DeviceFormValues>(key: K, value: DeviceFormValues[K]) {
@@ -139,7 +144,7 @@ export function DeviceFormFields({
               <SelectValue placeholder="Choose a role…" />
             </SelectTrigger>
             <SelectContent>
-              {ROLE_PRESETS.map((r) => (
+              {roleOptions.map((r) => (
                 <SelectItem key={r} value={r}>
                   {r}
                   {ROLE_DESCRIPTIONS[r] && r !== ROLE_DESCRIPTIONS[r] && (

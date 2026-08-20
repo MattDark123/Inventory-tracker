@@ -399,6 +399,96 @@ export async function updateDevice(
   }
 }
 
+/**
+ * Single-field update, backing the inline table editor.
+ *
+ * Only descriptive fields are editable this way. Serial number is excluded on
+ * purpose: it is the identifier people scan and reconcile against, so changing
+ * it belongs in the full edit dialog where the consequences are visible.
+ * Status, site and the workflow dates are owned by the workflow actions.
+ */
+const INLINE_EDITABLE = {
+  asset_tag: z.string().trim().max(64).nullable(),
+  device_type: z.enum(["resident", "carer"]),
+  role: z.string().trim().max(64).nullable(),
+  assigned_name: z.string().trim().max(200).nullable(),
+  condition: z.enum(["good", "damaged", "faulty", "lost"]),
+  hardware_model: z.string().trim().max(120).nullable(),
+} as const;
+
+export type InlineEditableField = keyof typeof INLINE_EDITABLE;
+
+export async function updateDeviceField(input: {
+  deviceId: string;
+  field: string;
+  value: string | null;
+}): Promise<{ ok: boolean; error?: string }> {
+  try {
+    await requireProfile();
+    const id = z.string().uuid().parse(input.deviceId);
+
+    const field = input.field as InlineEditableField;
+    if (!Object.prototype.hasOwnProperty.call(INLINE_EDITABLE, field)) {
+      return { ok: false, error: "That field cannot be edited from the table." };
+    }
+
+    const raw = input.value === null ? null : input.value.trim() || null;
+    const parsed = INLINE_EDITABLE[field].safeParse(raw);
+    if (!parsed.success) {
+      return { ok: false, error: parsed.error.issues[0].message };
+    }
+
+    const supabase = await createClient();
+    const patch: Record<string, unknown> = { [field]: parsed.data };
+
+    // Role only applies to carer devices, so switching a device to Resident has
+    // to clear it or the DB constraint rejects the write.
+    if (field === "device_type" && parsed.data === "resident") {
+      patch.role = null;
+    }
+    if (field === "role" && parsed.data !== null) {
+      const { data: device } = await supabase
+        .from("devices")
+        .select("device_type")
+        .eq("id", id)
+        .maybeSingle();
+      if (device?.device_type !== "carer") {
+        return { ok: false, error: "Only carer devices can have a role." };
+      }
+    }
+
+    const { error } = await supabase.from("devices").update(patch).eq("id", id);
+
+    if (error) {
+      if (error.code === "23505") {
+        return { ok: false, error: "That asset tag is already used by another device." };
+      }
+      if (error.code === "23514") {
+        // Overwhelmingly this is a type switch colliding with the serial format
+        // rule, which is worth naming rather than reporting generically.
+        if (field === "device_type") {
+          return {
+            ok: false,
+            error:
+              parsed.data === "carer"
+                ? "This device's serial number isn't numeric, so it can't become a carer device. Change the serial first."
+                : "This device's serial number isn't valid for a resident device. Change the serial first.",
+          };
+        }
+        return { ok: false, error: "That value breaks a validation rule for this device type." };
+      }
+      return { ok: false, error: readableError(error) };
+    }
+
+    revalidatePath("/devices");
+    revalidatePath(`/devices/${id}`);
+    return { ok: true };
+  } catch (e) {
+    if (e instanceof z.ZodError) return { ok: false, error: e.issues[0].message };
+    return { ok: false, error: e instanceof Error ? e.message : "Could not save that change." };
+  }
+}
+
 export async function createDevice(input: unknown): Promise<{ ok: boolean; id?: string; error?: string }> {
   try {
     await requireProfile();

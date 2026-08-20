@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, ChevronsUpDown, Columns3, PackageOpen } from "lucide-react";
-import { TYPE_LABEL, type SortableColumn } from "@/lib/constants";
+import { CONDITIONS, DEVICE_TYPES, TYPE_LABEL, type SortableColumn } from "@/lib/constants";
 import type { DeviceRow } from "@/lib/types";
 import { cn, formatDate, formatDateTime, isOverdue, relativeDays } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -20,6 +20,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useSelection, type SelectedDevice } from "@/components/selection/selection-provider";
 import { StatusBadge, ConditionBadge } from "@/components/devices/status-badge";
 import { useTableParams } from "@/components/devices/use-table-params";
+import { EditableCell } from "@/components/devices/editable-cell";
 
 type ColumnKey =
   | "asset_tag"
@@ -77,14 +78,31 @@ export function toSelected(row: DeviceRow): SelectedDevice {
   };
 }
 
-export function DeviceTable({ rows, total }: { rows: DeviceRow[]; total: number }) {
+export function DeviceTable({
+  rows,
+  total,
+  roles,
+  defaultColumns,
+}: {
+  rows: DeviceRow[];
+  total: number;
+  /** Admin-managed role list backing the inline Role editor. */
+  roles: string[];
+  /** Admin-set starting column visibility, used until a user picks their own. */
+  defaultColumns: string[];
+}) {
   const { get, setParams } = useTableParams();
   const selection = useSelection();
 
   const [hidden, setHidden] = useState<Set<ColumnKey>>(() => {
-    const defaults = new Set(
-      COLUMNS.filter((c) => c.defaultVisible === false).map((c) => c.key),
-    );
+    // An admin-configured list wins over the built-in defaults; a user's own
+    // choice, once made, wins over both.
+    const defaults = defaultColumns.length
+      ? new Set(
+          COLUMNS.filter((c) => !defaultColumns.includes(c.key)).map((c) => c.key),
+        )
+      : new Set(COLUMNS.filter((c) => c.defaultVisible === false).map((c) => c.key));
+
     if (typeof window === "undefined") return defaults;
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -261,7 +279,7 @@ export function DeviceTable({ rows, total }: { rows: DeviceRow[]; total: number 
 
                   {visible.map((col) => (
                     <TableCell key={col.key} className="whitespace-nowrap">
-                      <Cell row={row} col={col.key} overdue={overdue} />
+                      <Cell row={row} col={col.key} overdue={overdue} roles={roles} />
                     </TableCell>
                   ))}
                 </TableRow>
@@ -308,56 +326,156 @@ function Cell({
   row,
   col,
   overdue,
+  roles,
 }: {
   row: DeviceRow;
   col: ColumnKey;
   overdue: boolean;
+  roles: string[];
 }) {
   const muted = <span className="text-muted-foreground">—</span>;
 
   switch (col) {
     case "asset_tag":
-      return row.asset_tag ? <span className="font-mono text-xs">{row.asset_tag}</span> : muted;
+      return (
+        <EditableCell
+          deviceId={row.id}
+          field="asset_tag"
+          value={row.asset_tag}
+          placeholder="Asset tag"
+          display={
+            row.asset_tag ? <span className="font-mono text-xs">{row.asset_tag}</span> : muted
+          }
+        />
+      );
+
     case "device_type":
-      return <span className="text-sm">{TYPE_LABEL[row.device_type]}</span>;
+      return (
+        <EditableCell
+          deviceId={row.id}
+          field="device_type"
+          value={row.device_type}
+          options={DEVICE_TYPES.map((t) => ({ value: t.value, label: t.label }))}
+          display={<span className="text-sm">{TYPE_LABEL[row.device_type]}</span>}
+        />
+      );
+
     case "role":
-      return row.role ? <span className="text-sm">{row.role}</span> : muted;
+      return (
+        <EditableCell
+          deviceId={row.id}
+          field="role"
+          value={row.role}
+          // Free text behind the picker, so "Other" can be anything.
+          options={roles.map((r) => ({ value: r, label: r }))}
+          allowCustom
+          placeholder="Role"
+          disabled={row.device_type !== "carer"}
+          disabledReason={
+            row.device_type !== "carer" ? "Only carer devices have a role" : undefined
+          }
+          display={row.role ? <span className="text-sm">{row.role}</span> : muted}
+        />
+      );
+
     case "assigned_name":
-      return row.assigned_name ? <span className="text-sm">{row.assigned_name}</span> : muted;
+      return (
+        <EditableCell
+          deviceId={row.id}
+          field="assigned_name"
+          value={row.assigned_name}
+          placeholder="Assigned name"
+          display={
+            row.assigned_name ? <span className="text-sm">{row.assigned_name}</span> : muted
+          }
+        />
+      );
+
     case "site":
-      return row.site ? <span className="text-sm">{row.site.name}</span> : muted;
+      // Site moves through allocate/ship/receipt, never by typing over it.
+      return (
+        <EditableCell
+          deviceId={row.id}
+          field="site_id"
+          value={null}
+          disabled
+          disabledReason="Site changes through Allocate, Ship and Receipt"
+          display={row.site ? <span className="text-sm">{row.site.name}</span> : muted}
+        />
+      );
+
     case "status":
-      return <StatusBadge status={row.status} overdue={overdue} />;
+      return (
+        <EditableCell
+          deviceId={row.id}
+          field="status"
+          value={null}
+          disabled
+          disabledReason="Status changes through the workflow actions"
+          display={<StatusBadge status={row.status} overdue={overdue} />}
+        />
+      );
+
     case "date_allocated":
       return <span className="text-sm">{formatDate(row.date_allocated)}</span>;
+
     case "date_shipped":
       return <span className="text-sm">{formatDate(row.date_shipped)}</span>;
+
     case "expected_return_date":
       if (!row.expected_return_date) return muted;
       return (
         <span className={cn("text-sm", overdue && "font-medium text-destructive")}>
           {formatDate(row.expected_return_date)}
           {row.status === "shipped" && (
-            <span className={cn("ml-1.5 text-xs", overdue ? "text-destructive" : "text-muted-foreground")}>
+            <span
+              className={cn("ml-1.5 text-xs", overdue ? "text-destructive" : "text-muted-foreground")}
+            >
               ({relativeDays(row.expected_return_date)})
             </span>
           )}
         </span>
       );
+
     case "date_returned":
       return <span className="text-sm">{formatDate(row.date_returned)}</span>;
+
     case "condition":
-      return <ConditionBadge condition={row.condition} />;
+      return (
+        <EditableCell
+          deviceId={row.id}
+          field="condition"
+          value={row.condition}
+          options={CONDITIONS.map((c) => ({ value: c.value, label: c.label }))}
+          display={<ConditionBadge condition={row.condition} />}
+        />
+      );
+
     case "hardware_model":
-      return row.hardware_model ? <span className="text-sm">{row.hardware_model}</span> : muted;
+      return (
+        <EditableCell
+          deviceId={row.id}
+          field="hardware_model"
+          value={row.hardware_model}
+          placeholder="e.g. iPad 9th Gen"
+          display={
+            row.hardware_model ? <span className="text-sm">{row.hardware_model}</span> : muted
+          }
+        />
+      );
+
     case "latest_note":
       return row.latest_note ? (
-        <span className="block max-w-[18rem] truncate text-sm text-muted-foreground" title={row.latest_note}>
+        <span
+          className="block max-w-[18rem] truncate text-sm text-muted-foreground"
+          title={row.latest_note}
+        >
           {row.latest_note}
         </span>
       ) : (
         muted
       );
+
     case "updated_at":
       return <span className="text-sm text-muted-foreground">{formatDateTime(row.updated_at)}</span>;
   }

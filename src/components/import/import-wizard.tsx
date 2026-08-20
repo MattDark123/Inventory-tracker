@@ -3,12 +3,12 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import Papa from "papaparse";
 import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
   FileSpreadsheet,
+  Download,
   Loader2,
   Upload,
 } from "lucide-react";
@@ -25,6 +25,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { parseUpload, UploadParseError } from "@/lib/parse-upload";
 import { importDevices, type ImportResult, type ImportRow } from "@/server/actions/import";
 
 /** Target fields, and the header names commonly seen in exports. */
@@ -74,39 +75,42 @@ export function ImportWizard({ sites }: { sites: Site[] }) {
   const [mapping, setMapping] = useState<Partial<Record<keyof ImportRow, string>>>({});
   const [updateExisting, setUpdateExisting] = useState(true);
   const [pending, setPending] = useState(false);
+  const [parsing, setParsing] = useState(false);
   const [result, setResult] = useState<ImportResult | null>(null);
 
-  function handleFile(file: File) {
+  async function handleFile(file: File) {
     setFileName(file.name);
+    setParsing(true);
 
-    Papa.parse<Record<string, string>>(file, {
-      header: true,
-      skipEmptyLines: "greedy",
-      transformHeader: (h) => h.trim(),
-      complete: (parsed) => {
-        const fields = parsed.meta.fields ?? [];
-        if (fields.length === 0 || parsed.data.length === 0) {
-          toast.error("That file has no readable rows. Check it has a header row.");
-          return;
-        }
+    try {
+      // Sniffs the actual bytes, so a spreadsheet is read as a spreadsheet
+      // rather than silently parsed as text.
+      const { headers: fields, rows: parsedRows } = await parseUpload(file);
 
-        setHeaders(fields);
-        setRows(parsed.data);
+      setHeaders(fields);
+      setRows(parsedRows);
 
-        // Guess the mapping from the header names so most files need no work.
-        const guessed: Partial<Record<keyof ImportRow, string>> = {};
-        for (const field of FIELDS) {
-          const match = fields.find((h) => {
-            const normalised = h.trim().toLowerCase();
-            return normalised === field.key || field.aliases.includes(normalised);
-          });
-          if (match) guessed[field.key] = match;
-        }
-        setMapping(guessed);
-        setStage("map");
-      },
-      error: (error) => toast.error(`Could not read that file: ${error.message}`),
-    });
+      // Guess the mapping from the header names so most files need no work.
+      const guessed: Partial<Record<keyof ImportRow, string>> = {};
+      for (const field of FIELDS) {
+        const match = fields.find((h) => {
+          const normalised = h.trim().toLowerCase();
+          return normalised === field.key || field.aliases.includes(normalised);
+        });
+        if (match) guessed[field.key] = match;
+      }
+      setMapping(guessed);
+      setStage("map");
+    } catch (e) {
+      setFileName("");
+      toast.error(
+        e instanceof UploadParseError
+          ? e.message
+          : "That file could not be read. Try the template below.",
+      );
+    } finally {
+      setParsing(false);
+    }
   }
 
   const preview = useMemo(() => {
@@ -170,14 +174,16 @@ export function ImportWizard({ sites }: { sites: Site[] }) {
             <label className="flex cursor-pointer flex-col items-center gap-3 rounded-lg border-2 border-dashed p-10 text-center transition-colors hover:bg-accent">
               <Upload className="h-8 w-8 text-muted-foreground" />
               <div>
-                <p className="font-medium">Choose a CSV file</p>
+                <p className="font-medium">
+                  {parsing ? "Reading file…" : "Choose a CSV or Excel file"}
+                </p>
                 <p className="mt-1 text-sm text-muted-foreground">
-                  Export from ServiceNow with one device per row and a header row.
+                  .csv or .xlsx, one device per row, with a header row naming the columns.
                 </p>
               </div>
               <input
                 type="file"
-                accept=".csv,text/csv"
+                accept=".csv,.tsv,.txt,.xlsx,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                 className="sr-only"
                 onChange={(e) => {
                   const file = e.target.files?.[0];
@@ -185,11 +191,34 @@ export function ImportWizard({ sites }: { sites: Site[] }) {
                 }}
               />
               <span className="rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground">
-                Select file
+                {parsing ? "Reading…" : "Select file"}
               </span>
             </label>
 
-            <div className="mt-6 space-y-2 text-sm">
+            <div className="mt-5 flex flex-wrap items-center gap-3 rounded-lg border bg-muted/40 p-3">
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium">Not sure of the format?</p>
+                <p className="text-sm text-muted-foreground">
+                  Download the template, paste your devices under the headings, and it will import
+                  with no column mapping needed.
+                </p>
+              </div>
+              <div className="flex shrink-0 flex-wrap gap-2">
+                <Button variant="outline" asChild>
+                  <a href="/api/devices/template" download>
+                    <Download className="h-4 w-4" />
+                    Blank template
+                  </a>
+                </Button>
+                <Button variant="ghost" asChild>
+                  <a href="/api/devices/template?examples=1" download>
+                    With examples
+                  </a>
+                </Button>
+              </div>
+            </div>
+
+            <div className="mt-5 space-y-2 text-sm">
               <p className="font-medium">What the importer expects</p>
               <ul className="list-inside list-disc space-y-1 text-muted-foreground">
                 <li>

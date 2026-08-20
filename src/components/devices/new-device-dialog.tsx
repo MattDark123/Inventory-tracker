@@ -23,9 +23,11 @@ import { createDevice } from "@/server/actions/devices";
 export function NewDeviceDialog({
   open,
   onOpenChange,
+  roles,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  roles: string[];
 }) {
   const router = useRouter();
   const [values, setValues] = useState<DeviceFormValues>(EMPTY_DEVICE);
@@ -61,7 +63,7 @@ export function NewDeviceDialog({
           </DialogHeader>
 
           <div className="max-h-[60svh] overflow-y-auto px-0.5">
-            <DeviceFormFields values={values} onChange={setValues} idPrefix="new" />
+            <DeviceFormFields values={values} onChange={setValues} idPrefix="new" roles={roles} />
           </div>
 
           <DialogFooter>

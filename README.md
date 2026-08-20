@@ -118,9 +118,11 @@ Two deliberate leniencies:
   `devices_serial_format` in the first migration.
 - **Asset tag** — the value on the barcode label when it differs from the serial.
   Scanning matches against either column.
-- **Role** — plain text, carer devices only (enforced by constraint). The UI
-  offers RN / EN / AIN / Carer / Allied Health plus free text under "Other"; the
-  filter dropdown is built from the values actually in use.
+- **Role** — plain text, carer devices only (enforced by constraint). The picker
+  is driven by the admin-managed `device_roles` table (Settings → Device roles),
+  with free text still available under "Other". The column stays free text
+  deliberately: retiring a role from the picker must not rewrite the devices
+  that already carry it.
 - **Expected return date** — set on shipping. Precedence: an explicit
   per-shipment override, then the site's `default_loan_days`, then the global
   setting (30 days).
@@ -219,10 +221,52 @@ version of this schema had three such indexes consuming 8.5 MB with an
 a single working index, which is what takes worst-case search from 12.8 ms to
 0.04 ms.
 
+## Editing
+
+Descriptive fields are editable inline: double-click a cell (or focus it and
+press Enter) to get a text box or dropdown, Enter to save, Escape to cancel.
+Saves are optimistic, so correcting a run of models doesn't wait on a round trip
+per cell.
+
+Three groups of fields are deliberately not editable this way:
+
+- **Serial Number** is locked. It's the identifier people scan and reconcile
+  against, so changing it belongs in the full edit dialog where the consequences
+  are in view.
+- **Status and Site** move through Allocate / Ship / Return / Receipt. Hovering
+  shows a lock and says so.
+- **The workflow dates** are stamped by those same actions.
+
+Every inline edit lands in the device's history like any other change.
+
+## Admin configuration
+
+*Settings* (admin only) covers:
+
+- **Default loan period** — the fallback for the expected return date.
+- **Device roles** — add, rename, reorder or retire the roles offered for carer
+  devices. Renaming a role updates every device currently using it; deleting one
+  only removes it from the picker, leaving the devices that carry it untouched.
+  Unticking "show in the dropdown" retires a role more reversibly.
+- **Default table columns** — which columns the devices table starts with.
+  Individuals can still set their own from the Columns menu; this only sets the
+  starting point for anyone who hasn't.
+
 ## Importing from ServiceNow
 
-*Import* (admin only) takes a CSV, guesses the column mapping from the header
-names, and shows a preview before committing.
+*Import* (admin only) accepts **.csv and .xlsx**, guesses the column mapping
+from the header names, and shows a preview before committing.
+
+Two templates are downloadable from the import screen: a blank one, and one with
+worked examples. Their headings match the importer's primary aliases exactly, so
+a file built from either maps itself with no manual work.
+
+Files are identified by their **content, not their extension**. An earlier
+version trusted the `.csv` filter on the file picker, so an `.xlsx` selected by
+hand was read as text and produced a column named after the ZIP header —
+`PK...[Content_Types].xml` — rather than an error. Uploads are now sniffed by
+their magic bytes, and anything unreadable is rejected with a message saying
+what to do about it.
 
 - **Serial Number** and **Device Type** are required; everything else optional.
 - Device Type is matched leniently (Carer/Staff, Resident/Client).
@@ -259,6 +303,7 @@ npm run build
 | `01_workflow.sql` | Full loan cycle, loan-period precedence, invalid transitions, constraints, audit trail |
 | `02_rls.sql` | 12 assertions: anon isolation, deactivated users, audit immutability, privilege boundaries |
 | `03_scale.sql` | 10,000 devices with query plans for every hot path |
+| `04_roles_and_inline_edit.sql` | Admin-only role management, inline field edits, template rows against the constraints |
 
 ## Project layout
 

@@ -37,7 +37,8 @@ async function DevicesView({ params }: { params: RawSearchParams }) {
 
   query = applyFilters(query as never, filters) as typeof query;
 
-  const [{ data, error, count }, sitesResult, facetsResult] = await Promise.all([
+  const [{ data, error, count }, sitesResult, facetsResult, rolesResult, settingsResult] =
+    await Promise.all([
     query
       .order(filters.sort, { ascending: filters.dir === "asc", nullsFirst: false })
       // Stable tiebreaker so paging never repeats or skips a row.
@@ -45,6 +46,13 @@ async function DevicesView({ params }: { params: RawSearchParams }) {
       .range(from, to),
     supabase.from("sites").select("*").order("is_office", { ascending: false }).order("name"),
     supabase.rpc("device_facets"),
+    supabase
+      .from("device_roles")
+      .select("label")
+      .eq("is_active", true)
+      .order("sort_order")
+      .order("label"),
+    supabase.from("app_settings").select("value").eq("key", "default_columns").maybeSingle(),
   ]);
 
   if (error) {
@@ -72,10 +80,22 @@ async function DevicesView({ params }: { params: RawSearchParams }) {
   };
   const total = count ?? 0;
 
+  // device_roles arrives after the first migration; tolerate its absence so an
+  // un-migrated deployment degrades to the built-in picker rather than erroring.
+  const roles = (rolesResult.data ?? []).map((r) => r.label as string);
+  const defaultColumns = Array.isArray(settingsResult.data?.value)
+    ? (settingsResult.data.value as string[])
+    : [];
+
   return (
     <>
-      <DeviceToolbar sites={sites} facets={facets} total={total} />
-      <DeviceTable rows={rows} total={total} />
+      <DeviceToolbar sites={sites} facets={facets} total={total} roles={roles} />
+      <DeviceTable
+        rows={rows}
+        total={total}
+        roles={roles}
+        defaultColumns={defaultColumns}
+      />
       <DevicePagination total={total} page={filters.page} size={filters.size} />
     </>
   );

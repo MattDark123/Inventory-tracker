@@ -42,10 +42,13 @@ export function DeviceToolbar({
   sites,
   facets,
   total,
+  roles,
 }: {
   sites: Site[];
   facets: { roles: string[]; models: string[]; has_unroled: boolean };
   total: number;
+  /** Admin-managed role list for the new-device form. */
+  roles: string[];
 }) {
   const { searchParams, setParams, clearAll, get, getMany, pending } = useTableParams();
   const selection = useSelection();
@@ -369,7 +372,7 @@ export function DeviceToolbar({
         </div>
       )}
 
-      <NewDeviceDialog open={newOpen} onOpenChange={setNewOpen} />
+      <NewDeviceDialog open={newOpen} onOpenChange={setNewOpen} roles={roles} />
     </div>
   );
 }
